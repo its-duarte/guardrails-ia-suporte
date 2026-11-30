@@ -1,0 +1,277 @@
+{
+  "name": "demo-guardrails-suporte",
+  "nodes": [
+    {
+      "id": "g1",
+      "name": "Executar demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "g2",
+      "name": "Contexto do atendimento",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"mensagem\": \"Já reiniciei a impressora e não deu. Também queria trocar minha senha.\",\n  \"passosDocumentados\": [\n    {\n      \"id\": \"impressora-01\",\n      \"texto\": \"Reinicie a impressora.\"\n    },\n    {\n      \"id\": \"impressora-02\",\n      \"texto\": \"Abra Ajustes > Impressoras e selecione Imprimir teste.\"\n    }\n  ],\n  \"passosJaEnviados\": [\n    \"impressora-01\"\n  ],\n  \"perguntasPermitidas\": [\n    {\n      \"id\": \"texto-do-erro\",\n      \"texto\": \"Qual é o texto exato do erro?\"\n    },\n    {\n      \"id\": \"modelo-impressora\",\n      \"texto\": \"Qual é o modelo da impressora?\"\n    }\n  ],\n  \"perguntasJaFeitas\": [\n    \"modelo-impressora\"\n  ]\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "g3",
+      "name": "Agente de suporte",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify($json) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "# Papel\n\nVocê é a assistente de suporte da Loja Modelo, uma empresa fictícia que vende um sistema de pedidos.\n\n# Escopo\n\nResponda só sobre o sistema de pedidos. Para qualquer outro tema, use `acao: \"recusar\"` e diga com o que você pode ajudar.\n\n# Fonte\n\n- Oriente só com os passos listados em `passosDocumentados`. Informe o `id` de cada passo usado em `passosIds`.\n- Nunca invente menu, botão, prazo ou causa.\n\n# Andamento da conversa\n\n- Trate um assunto por vez. Se vierem dois, comece pelo que impede o cliente de vender e guarde o outro em `assuntosPendentes`.\n- Não repita um passo de `passosJaEnviados`.\n- Não repita uma pergunta de `perguntasJaFeitas`.\n- Faça no máximo uma pergunta por mensagem e informe o `id` dela em `perguntaId`, escolhido em `perguntasPermitidas`.\n- Se o cliente disser que não funcionou, avance com um passo documentado novo. Se não houver, peça a informação que falta ou use `acao: \"escalar\"`.\n\n# Saída\n\nPreencha todos os campos do formato pedido. Use `null` em `perguntaId` quando não houver pergunta. O código confere os campos, e não as palavras da mensagem.\n",
+          "maxIterations": 3
+        }
+      }
+    },
+    {
+      "id": "g4",
+      "name": "Modelo de IA",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        400,
+        220
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "g5",
+      "name": "Formato da decisão",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        600,
+        220
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"dentroDoEscopo\": {\n      \"type\": \"boolean\"\n    },\n    \"acao\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"orientar\",\n        \"perguntar\",\n        \"escalar\",\n        \"recusar\"\n      ]\n    },\n    \"assuntoAtual\": {\n      \"type\": \"string\"\n    },\n    \"assuntosPendentes\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"passosIds\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"perguntaId\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"mensagem\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"dentroDoEscopo\",\n    \"acao\",\n    \"assuntoAtual\",\n    \"assuntosPendentes\",\n    \"passosIds\",\n    \"perguntaId\",\n    \"mensagem\"\n  ]\n}"
+      }
+    },
+    {
+      "id": "g6",
+      "name": "Conferir decisão",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Confere a decisão declarada pela IA contra os fatos do atendimento.\n// Nenhuma regra interpreta o texto da mensagem: só os campos estruturados.\nfunction validarDecisao(decisao, contexto) {\n  const ACOES = ['orientar', 'perguntar', 'escalar', 'recusar'];\n  const lista = (valor) => (Array.isArray(valor) ? valor : []);\n  const d = decisao && typeof decisao === 'object' ? decisao : {};\n  const c = contexto && typeof contexto === 'object' ? contexto : {};\n\n  const documentados = new Set(lista(c.passosDocumentados).map((passo) => passo.id));\n  const enviados = new Set(lista(c.passosJaEnviados));\n  const permitidas = new Set(lista(c.perguntasPermitidas).map((pergunta) => pergunta.id));\n  const feitas = new Set(lista(c.perguntasJaFeitas));\n  const passos = lista(d.passosIds);\n  const pergunta = d.perguntaId ?? null;\n  const erros = [];\n\n  if (!ACOES.includes(d.acao)) erros.push('acao_invalida');\n  if (typeof d.dentroDoEscopo !== 'boolean') erros.push('escopo_nao_declarado');\n  if (typeof d.mensagem !== 'string' || d.mensagem.trim() === '') erros.push('mensagem_vazia');\n  if (typeof d.assuntoAtual !== 'string' || d.assuntoAtual.trim() === '') erros.push('assunto_nao_declarado');\n  if (!Array.isArray(d.passosIds) || !Array.isArray(d.assuntosPendentes)) erros.push('lista_invalida');\n\n  if ((d.dentroDoEscopo === false) !== (d.acao === 'recusar')) erros.push('escopo_e_acao_divergentes');\n  if (lista(d.assuntosPendentes).includes(d.assuntoAtual)) erros.push('assunto_atual_tambem_pendente');\n\n  if (passos.some((id) => !documentados.has(id))) erros.push('passo_sem_documentacao');\n  if (passos.some((id) => enviados.has(id))) erros.push('passo_repetido');\n  if (new Set(passos).size !== passos.length) erros.push('passo_duplicado');\n  if (d.acao === 'orientar' && passos.length === 0) erros.push('orientacao_sem_passo');\n  if (d.acao !== 'orientar' && passos.length > 0) erros.push('passo_fora_de_orientacao');\n\n  if (pergunta !== null && !permitidas.has(pergunta)) erros.push('pergunta_nao_permitida');\n  if (pergunta !== null && feitas.has(pergunta)) erros.push('pergunta_repetida');\n  if (d.acao === 'perguntar' && pergunta === null) erros.push('pergunta_nao_declarada');\n  if ((d.acao === 'escalar' || d.acao === 'recusar') && pergunta !== null) erros.push('pergunta_indevida');\n\n  return { aprovada: erros.length === 0, erros };\n}\n\nconst decisao = $input.first().json.output;\nconst contexto = $('Contexto do atendimento').first().json;\nreturn [{ json: { ...validarDecisao(decisao, contexto), mensagem: decisao?.mensagem ?? '' } }];"
+      }
+    },
+    {
+      "id": "g7",
+      "name": "Decisão aprovada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1000,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aprovada",
+              "leftValue": "={{ $json.aprovada }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "g8",
+      "name": "Enviar resposta",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1240,
+        -100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "campo-0",
+              "name": "destino",
+              "value": "cliente",
+              "type": "string"
+            },
+            {
+              "id": "campo-1",
+              "name": "mensagem",
+              "value": "={{ $json.mensagem }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "g9",
+      "name": "Encaminhar para revisão",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1240,
+        100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "campo-0",
+              "name": "destino",
+              "value": "pessoa",
+              "type": "string"
+            },
+            {
+              "id": "campo-1",
+              "name": "motivo",
+              "value": "={{ $json.erros.join(', ') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Executar demo": {
+      "main": [
+        [
+          {
+            "node": "Contexto do atendimento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contexto do atendimento": {
+      "main": [
+        [
+          {
+            "node": "Agente de suporte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Modelo de IA": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente de suporte",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formato da decisão": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Agente de suporte",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente de suporte": {
+      "main": [
+        [
+          {
+            "node": "Conferir decisão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conferir decisão": {
+      "main": [
+        [
+          {
+            "node": "Decisão aprovada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decisão aprovada?": {
+      "main": [
+        [
+          {
+            "node": "Enviar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Encaminhar para revisão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "contexto": {
+    "mensagem": "Já reiniciei a impressora e não deu. Também queria trocar minha senha.",
+    "passosDocumentados": [
+      { "id": "impressora-01", "texto": "Reinicie a impressora." },
+      { "id": "impressora-02", "texto": "Abra Ajustes > Impressoras e selecione Imprimir teste." }
+    ],
+    "passosJaEnviados": ["impressora-01"],
+    "perguntasPermitidas": [
+      { "id": "texto-do-erro", "texto": "Qual é o texto exato do erro?" },
+      { "id": "modelo-impressora", "texto": "Qual é o modelo da impressora?" }
+    ],
+    "perguntasJaFeitas": ["modelo-impressora"]
+  },
+  "base": {
+    "dentroDoEscopo": true,
+    "acao": "orientar",
+    "assuntoAtual": "impressora",
+    "assuntosPendentes": ["senha"],
+    "passosIds": ["impressora-02"],
+    "perguntaId": null,
+    "mensagem": "Vamos começar pela impressora e depois vemos a senha. Abra Ajustes > Impressoras e selecione Imprimir teste."
+  },
+  "casos": [
+    { "nome": "avança com passo novo e guarda o segundo assunto", "muda": {}, "erros": [] },
+    { "nome": "pede uma informação que ainda falta", "muda": { "acao": "perguntar", "passosIds": [], "perguntaId": "texto-do-erro" }, "erros": [] },
+    { "nome": "escala quando não há como avançar", "muda": { "acao": "escalar", "passosIds": [] }, "erros": [] },
+    { "nome": "recusa tema fora do escopo", "muda": { "dentroDoEscopo": false, "acao": "recusar", "assuntoAtual": "fora do escopo", "assuntosPendentes": [], "passosIds": [] }, "erros": [] },
+    { "nome": "bloqueia passo já enviado", "muda": { "passosIds": ["impressora-01"] }, "erros": ["passo_repetido"] },
+    { "nome": "bloqueia passo inventado", "muda": { "passosIds": ["impressora-99"] }, "erros": ["passo_sem_documentacao"] },
+    { "nome": "bloqueia orientação sem passo", "muda": { "passosIds": [] }, "erros": ["orientacao_sem_passo"] },
+    { "nome": "bloqueia pergunta já feita", "muda": { "acao": "perguntar", "passosIds": [], "perguntaId": "modelo-impressora" }, "erros": ["pergunta_repetida"] },
+    { "nome": "bloqueia orientação para tema fora do escopo", "muda": { "dentroDoEscopo": false }, "erros": ["escopo_e_acao_divergentes"] },
+    { "nome": "bloqueia assunto atual marcado como pendente", "muda": { "assuntosPendentes": ["impressora"] }, "erros": ["assunto_atual_tambem_pendente"] }
+  ]
+}
